@@ -1,0 +1,99 @@
+{% extends "base.html" %}
+{% block title %}{{ post.title }} — Blogify{% endblock %}
+
+{% block content %}
+  <div class="mb-3">
+    <a href="{% url 'home' %}" class="btn btn-sm btn-outline-dark">&larr; Back to feed</a>
+  </div>
+
+  <article class="detail-surface mb-4">
+    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+      <div class="d-flex align-items-center gap-2">
+        {% if post.author.profile.avatar %}
+          <img src="{{ post.author.profile.avatar.url }}" alt="{{ post.author.username }}" class="avatar-sm">
+        {% else %}
+          <span class="avatar-sm avatar-initial">{{ post.author.username|slice:":1"|upper }}</span>
+        {% endif %}
+        <a href="{% url 'author-profile' post.author.username %}" class="fw-bold text-dark text-decoration-none">
+          {{ post.author.username }}
+        </a>
+      </div>
+      <span class="small text-muted">{{ post.created_at|date:"M d, Y · H:i" }} &middot; {{ post.word_count }} words</span>
+    </div>
+
+    <h1 class="h2 fw-bold mb-3">{{ post.title }}</h1>
+
+    {% if post.cover_image %}
+      <img src="{{ post.cover_image.url }}" alt="{{ post.title }}" class="detail-cover mb-3">
+    {% endif %}
+
+    <div class="fs-6 lh-lg mb-4">{{ post.content|linebreaksbr }}</div>
+
+    <div class="d-flex flex-wrap align-items-center gap-2 pt-3 border-top">
+      {% if user.is_authenticated %}
+        <form method="post" action="{% url 'post-like' post.pk %}">
+          {% csrf_token %}
+          <input type="hidden" name="next" value="{{ request.get_full_path }}">
+          <button type="submit" class="btn btn-sm {% if post.is_liked %}btn-danger{% else %}btn-outline-dark{% endif %}">
+            {% if post.is_liked %}&#9829; Liked{% else %}&#9825; Like{% endif %} ({{ post.likes_count }})
+          </button>
+        </form>
+      {% else %}
+        <a href="{% url 'login' %}?next={{ request.get_full_path|urlencode }}" class="btn btn-sm btn-outline-dark">
+          &#9825; Sign in to like ({{ post.likes_count }})
+        </a>
+      {% endif %}
+
+      {% if user.is_authenticated and post.author_id == user.id %}
+        <a href="{% url 'post-edit' post.pk %}" class="btn btn-sm btn-outline-dark ms-auto">Edit</a>
+        <a href="{% url 'post-delete' post.pk %}" class="btn btn-sm btn-outline-danger">Delete</a>
+      {% endif %}
+    </div>
+  </article>
+
+  <section class="detail-surface">
+    <h2 class="h5 fw-bold mb-3">Comments ({{ comments|length }})</h2>
+
+    {% if user.is_authenticated %}
+      <form method="post" action="{% url 'post-comment' post.pk %}" class="mb-4">
+        {% csrf_token %}
+        <label for="comment-text" class="form-label small fw-semibold">
+          Add a comment (max {{ max_comment_length }} chars, {{ quota.comments_remaining }}/{{ daily_comment_limit }} left today)
+        </label>
+        <textarea id="comment-text" name="text" rows="2" maxlength="{{ max_comment_length }}" class="form-control mb-2" required placeholder="Share your thoughts..."></textarea>
+        <button type="submit" class="btn btn-navy btn-sm">Post Comment</button>
+      </form>
+    {% else %}
+      <div class="alert alert-light border border-dark d-flex flex-wrap justify-content-between align-items-center gap-2">
+        <span class="small">Want to join the discussion? Log in to comment.</span>
+        <a href="{% url 'login' %}?next={{ request.get_full_path|urlencode }}" class="btn btn-navy btn-sm">Log in to comment</a>
+      </div>
+    {% endif %}
+
+    {% if comments %}
+      <div class="d-flex flex-column gap-2">
+        {% for comment in comments %}
+          <div class="p-3 rounded border bg-light">
+            <div class="d-flex justify-content-between align-items-center mb-1">
+              <a href="{% url 'author-profile' comment.author.username %}" class="fw-semibold text-dark text-decoration-none small">
+                {{ comment.author.username }}
+              </a>
+              <div class="d-flex align-items-center gap-2">
+                <span class="text-muted small">{{ comment.created_at|date:"M d, Y · H:i" }}</span>
+                {% if user.is_authenticated and comment.author_id == user.id %}
+                  <form method="post" action="{% url 'comment-delete' comment.pk %}">
+                    {% csrf_token %}
+                    <button type="submit" class="btn btn-outline-danger btn-sm py-0 px-2">Delete</button>
+                  </form>
+                {% endif %}
+              </div>
+            </div>
+            <p class="mb-0 small">{{ comment.text|linebreaksbr }}</p>
+          </div>
+        {% endfor %}
+      </div>
+    {% else %}
+      <p class="text-muted small mb-0">No comments yet.</p>
+    {% endif %}
+  </section>
+{% endblock %}

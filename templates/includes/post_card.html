@@ -1,0 +1,50 @@
+<div class="col-md-6 col-lg-4">
+  <article class="editorial-card {% if user.is_authenticated and not post.is_viewed %}card-unread{% endif %}">
+    <div class="card-pill-row">
+      {% if user.is_authenticated %}
+        {% if post.is_viewed %}
+          <span class="pill-tag pill-read">Read</span>
+        {% else %}
+          <span class="pill-tag pill-unread">Unread</span>
+        {% endif %}
+      {% endif %}
+      <span class="small text-muted fw-semibold ms-auto">{{ post.word_count }} words</span>
+    </div>
+
+    <div class="card-cover-wrap">
+      {% if post.cover_image %}
+        <img src="{{ post.cover_image.url }}" alt="{{ post.title }}" class="card-cover-img">
+      {% else %}
+        <div class="card-cover-placeholder">No cover image</div>
+      {% endif %}
+    </div>
+
+    <div class="card-body-custom">
+      <h2 class="h5 fw-bold mb-2">{{ post.title }}</h2>
+      <p class="small text-muted mb-2">
+        By <a href="{% url 'author-profile' post.author.username %}" class="fw-semibold text-dark">{{ post.author.username }}</a>
+        &middot; {{ post.created_at|date:"M d, Y" }}
+      </p>
+      <p class="small mb-3 flex-grow-1">{{ post.excerpt }}</p>
+
+      <div class="d-flex align-items-center justify-content-between pt-2 border-top small">
+        {% if user.is_authenticated %}
+          <form method="post" action="{% url 'post-like' post.pk %}">
+            {% csrf_token %}
+            <input type="hidden" name="next" value="{{ request.get_full_path }}">
+            <button type="submit" class="btn btn-sm {% if post.is_liked %}btn-danger{% else %}btn-outline-dark{% endif %}">
+              {% if post.is_liked %}&#9829;{% else %}&#9825;{% endif %} {{ post.likes_count }}
+            </button>
+          </form>
+        {% else %}
+          <a href="{% url 'login' %}?next={{ request.get_full_path|urlencode }}" class="btn btn-sm btn-outline-dark" title="Sign in to like">
+            &#9825; {{ post.likes_count }}
+          </a>
+        {% endif %}
+        <span class="text-muted fw-semibold">{{ post.comments_count }} comments</span>
+      </div>
+    </div>
+
+    <a href="{% url 'post-detail' post.pk %}" class="card-footer-cta">Read More</a>
+  </article>
+</div>

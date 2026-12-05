@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% block title %}{{ author.username }} — Blogify{% endblock %}
+
+{% block content %}
+  <div class="detail-surface mb-4 d-flex align-items-center gap-3">
+    {% if author_profile.avatar %}
+      <img src="{{ author_profile.avatar.url }}" alt="{{ author.username }}" class="avatar-lg">
+    {% else %}
+      <span class="avatar-lg avatar-initial">{{ author.username|slice:":1"|upper }}</span>
+    {% endif %}
+    <div>
+      <h1 class="h4 fw-bold mb-1">{{ author.username }}</h1>
+      <p class="text-muted mb-0">{{ author_profile.bio|default:"No bio added yet." }}</p>
+    </div>
+  </div>
+
+  <h2 class="h5 fw-bold mb-3">Posts by {{ author.username }} ({{ posts|length }})</h2>
+  {% if posts %}
+    <div class="row g-3">
+      {% for post in posts %}
+        {% include "includes/post_card.html" with post=post %}
+      {% endfor %}
+    </div>
+  {% else %}
+    <p class="text-muted">No posts published yet.</p>
+  {% endif %}
+{% endblock %}

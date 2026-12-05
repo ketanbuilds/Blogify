@@ -1,0 +1,70 @@
+{% extends "base.html" %}
+{% block title %}{% if is_edit %}Edit Post{% else %}Write a Post{% endif %} — Blogify{% endblock %}
+
+{% block content %}
+  <div class="detail-surface mx-auto" style="max-width: 700px;">
+    <h1 class="h4 fw-bold mb-3">{% if is_edit %}Edit Post{% else %}Write a New Post{% endif %}</h1>
+
+    {% if errors %}
+      <div class="alert alert-danger border border-dark">
+        <ul class="mb-0 ps-3 small">
+          {% for err in errors %}
+            <li>{{ err }}</li>
+          {% endfor %}
+        </ul>
+      </div>
+    {% endif %}
+
+    <form method="post" enctype="multipart/form-data">
+      {% csrf_token %}
+      <div class="mb-3">
+        <label for="id_title" class="form-label fw-semibold">
+          Title ({{ limits.min_title }}–{{ limits.max_title }} chars)
+        </label>
+        <input
+          type="text"
+          id="id_title"
+          name="title"
+          value="{{ form_data.title }}"
+          minlength="{{ limits.min_title }}"
+          maxlength="{{ limits.max_title }}"
+          class="form-control"
+          required
+        >
+      </div>
+
+      <div class="mb-3">
+        <label for="id_content" class="form-label fw-semibold">
+          Content ({{ limits.min_words }}–{{ limits.max_words }} words)
+        </label>
+        <textarea
+          id="id_content"
+          name="content"
+          rows="9"
+          class="form-control"
+          required
+          placeholder="Write your story here..."
+        >{{ form_data.content }}</textarea>
+      </div>
+
+      <div class="mb-3">
+        <label for="id_cover" class="form-label fw-semibold">
+          Cover Image (optional, max 1 image, JPG/PNG/WEBP up to {{ limits.max_image_mb }} MB)
+        </label>
+        <input type="file" id="id_cover" name="cover_image" accept=".jpg,.jpeg,.png,.webp" class="form-control">
+      </div>
+
+      {% if is_edit and post.cover_image %}
+        <div class="form-check mb-3">
+          <input class="form-check-input" type="checkbox" id="id_remove_cover" name="remove_cover_image">
+          <label class="form-check-label small" for="id_remove_cover">Remove existing cover image</label>
+        </div>
+      {% endif %}
+
+      <div class="d-flex justify-content-end gap-2">
+        <a href="{% if is_edit %}{% url 'post-detail' post.pk %}{% else %}{% url 'home' %}{% endif %}" class="btn btn-outline-dark">Cancel</a>
+        <button type="submit" class="btn btn-navy">{% if is_edit %}Save Changes{% else %}Publish Post{% endif %}</button>
+      </div>
+    </form>
+  </div>
+{% endblock %}

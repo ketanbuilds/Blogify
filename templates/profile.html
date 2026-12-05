@@ -1,0 +1,61 @@
+{% extends "base.html" %}
+{% block title %}My Profile — Blogify{% endblock %}
+
+{% block content %}
+  <div class="detail-surface mx-auto" style="max-width: 620px;">
+    <div class="d-flex align-items-center gap-3 mb-4">
+      {% if profile.avatar %}
+        <img src="{{ profile.avatar.url }}" alt="{{ user.username }}" class="avatar-lg">
+      {% else %}
+        <span class="avatar-lg avatar-initial">{{ user.username|slice:":1"|upper }}</span>
+      {% endif %}
+      <div>
+        <h1 class="h4 fw-bold mb-0">{{ user.username }}</h1>
+        <div class="d-flex flex-wrap gap-3 small">
+          <a href="{% url 'author-profile' user.username %}" class="text-muted">View public author page &rarr;</a>
+          <a href="{% url 'password-change' %}" class="text-muted">Change password</a>
+        </div>
+      </div>
+    </div>
+
+    {% if errors %}
+      <div class="alert alert-danger border border-dark small">
+        <ul class="mb-0 ps-3">
+          {% for err in errors %}
+            <li>{{ err }}</li>
+          {% endfor %}
+        </ul>
+      </div>
+    {% endif %}
+
+    <form method="post" enctype="multipart/form-data">
+      {% csrf_token %}
+      <div class="mb-3">
+        <label for="id_avatar" class="form-label fw-semibold">Profile Photo (JPG/PNG/WEBP, max {{ max_image_mb }} MB)</label>
+        <input type="file" id="id_avatar" name="avatar" accept=".jpg,.jpeg,.png,.webp" class="form-control">
+      </div>
+      {% if profile.avatar %}
+        <div class="form-check mb-3">
+          <input class="form-check-input" type="checkbox" id="id_remove_avatar" name="remove_avatar">
+          <label class="form-check-label small" for="id_remove_avatar">Remove current profile photo</label>
+        </div>
+      {% endif %}
+      <div class="mb-3">
+        <label for="id_email" class="form-label fw-semibold">Email</label>
+        <input type="email" id="id_email" name="email" value="{{ user.email }}" class="form-control">
+      </div>
+      <div class="mb-3">
+        <label for="id_dob" class="form-label fw-semibold">Birthday</label>
+        <input type="date" id="id_dob" name="date_of_birth" value="{{ profile.date_of_birth|date:'Y-m-d' }}" class="form-control">
+      </div>
+      <div class="mb-3">
+        <label for="id_bio" class="form-label fw-semibold">Short Bio (max {{ max_bio_length }} chars)</label>
+        <textarea id="id_bio" name="bio" rows="3" maxlength="{{ max_bio_length }}" class="form-control">{{ profile.bio }}</textarea>
+      </div>
+      <div class="d-flex justify-content-end gap-2">
+        <a href="{% url 'home' %}" class="btn btn-outline-dark">Back</a>
+        <button type="submit" class="btn btn-navy">Save Profile</button>
+      </div>
+    </form>
+  </div>
+{% endblock %}

@@ -1,0 +1,80 @@
+{% extends "base.html" %}
+{% block title %}{% if mode == 'login' %}Log In{% else %}Register{% endif %} — Blogify{% endblock %}
+
+{% block content %}
+  <div class="auth-split row g-0">
+    <div class="col-md-5 auth-left-panel">
+      <div>
+        <span class="pill-tag mb-3">BLOGIFY</span>
+        <h2 class="h4 fw-bold mt-2">Write short posts and read what others wrote.</h2>
+        <p class="small opacity-75 mb-0">
+          Simple, focused writing with unread-first reading and built-in daily limits.
+        </p>
+      </div>
+      <div class="small opacity-75">
+        Read freely anytime. Sign in to write, like, and comment.
+      </div>
+    </div>
+
+    <div class="col-md-7 p-4 p-md-5">
+      <div class="d-flex gap-2 mb-4">
+        <a href="{% url 'login' %}{% if next_url %}?next={{ next_url|urlencode }}{% endif %}" class="btn btn-sm {% if mode == 'login' %}btn-navy{% else %}btn-outline-dark{% endif %}">Log In</a>
+        <a href="{% url 'register' %}{% if next_url %}?next={{ next_url|urlencode }}{% endif %}" class="btn btn-sm {% if mode == 'register' %}btn-navy{% else %}btn-outline-dark{% endif %}">Register</a>
+      </div>
+
+      {% if errors %}
+        <div class="alert alert-danger border border-dark py-2 small">
+          <ul class="mb-0 ps-3">
+            {% for err in errors %}
+              <li>{{ err }}</li>
+            {% endfor %}
+          </ul>
+        </div>
+      {% endif %}
+
+      {% if mode == 'login' %}
+        <h1 class="h4 fw-bold mb-3">Welcome Back</h1>
+        <form method="post">
+          {% csrf_token %}
+          <input type="hidden" name="next" value="{{ next_url }}">
+          <div class="mb-3">
+            <label for="id_username" class="form-label fw-semibold small">Username</label>
+            <input type="text" id="id_username" name="username" value="{{ username_val }}" class="form-control" required>
+          </div>
+          <div class="mb-3">
+            <label for="id_password" class="form-label fw-semibold small">Password</label>
+            <input type="password" id="id_password" name="password" class="form-control" required>
+          </div>
+          <button type="submit" class="btn btn-navy w-100">Sign In</button>
+        </form>
+      {% else %}
+        <h1 class="h4 fw-bold mb-3">Create Account</h1>
+        <form method="post">
+          {% csrf_token %}
+          <input type="hidden" name="next" value="{{ next_url }}">
+          <div class="mb-2">
+            <label for="id_reg_username" class="form-label fw-semibold small">Username (3–30 chars, letters/numbers/_)</label>
+            <input type="text" id="id_reg_username" name="username" value="{{ form_data.username }}" minlength="3" maxlength="30" class="form-control" required>
+          </div>
+          <div class="mb-2">
+            <label for="id_reg_email" class="form-label fw-semibold small">Email (optional)</label>
+            <input type="email" id="id_reg_email" name="email" value="{{ form_data.email }}" class="form-control">
+          </div>
+          <div class="mb-2">
+            <label for="id_reg_password" class="form-label fw-semibold small">Password (min 8 chars)</label>
+            <input type="password" id="id_reg_password" name="password" minlength="8" class="form-control" required>
+          </div>
+          <div class="mb-2">
+            <label for="id_reg_dob" class="form-label fw-semibold small">Birthday (optional — for birthday wishes)</label>
+            <input type="date" id="id_reg_dob" name="date_of_birth" value="{{ form_data.date_of_birth }}" class="form-control">
+          </div>
+          <div class="mb-3">
+            <label for="id_reg_bio" class="form-label fw-semibold small">Short Bio (optional)</label>
+            <textarea id="id_reg_bio" name="bio" rows="2" maxlength="300" class="form-control">{{ form_data.bio }}</textarea>
+          </div>
+          <button type="submit" class="btn btn-navy w-100">Create Account</button>
+        </form>
+      {% endif %}
+    </div>
+  </div>
+{% endblock %}

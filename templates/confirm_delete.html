@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{% block title %}Delete Post — Blogify{% endblock %}
+
+{% block content %}
+  <div class="detail-surface mx-auto text-center" style="max-width: 520px;">
+    <h1 class="h4 fw-bold mb-2">Delete this post?</h1>
+    <p class="text-muted mb-4">"{{ post.title }}" will be permanently removed.</p>
+    <form method="post" class="d-flex justify-content-center gap-2">
+      {% csrf_token %}
+      <a href="{% url 'post-detail' post.pk %}" class="btn btn-outline-dark">Cancel</a>
+      <button type="submit" class="btn btn-danger">Yes, Delete Post</button>
+    </form>
+  </div>
+{% endblock %}
