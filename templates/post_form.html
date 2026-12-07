@@ -3,13 +3,32 @@
 
 {% block content %}
   <div class="detail-surface mx-auto" style="max-width: 700px;">
-    <h1 class="h4 fw-bold mb-3">{% if is_edit %}Edit Post{% else %}Write a New Post{% endif %}</h1>
+    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+      <h1 class="h4 fw-bold mb-0">{% if is_edit %}Edit Post{% else %}Write a New Post{% endif %}</h1>
+      {% if quota %}
+        <span class="pill-tag">{{ quota.polishes_remaining }}/{{ limits.daily_polish_limit }} polishes left today</span>
+      {% endif %}
+    </div>
 
     {% if errors %}
       <div class="alert alert-danger border border-dark">
         <ul class="mb-0 ps-3 small">
           {% for err in errors %}
             <li>{{ err }}</li>
+          {% endfor %}
+        </ul>
+      </div>
+    {% endif %}
+
+    {% if quality_report %}
+      <div class="alert alert-light border border-dark mb-3">
+        <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+          <strong>Quality Score: {{ quality_report.score }}/100 ({{ quality_report.label }})</strong>
+          <span class="pill-tag">{{ quality_report.word_count }} words &middot; ~{{ quality_report.reading_minutes }} min read</span>
+        </div>
+        <ul class="mb-0 ps-3 small">
+          {% for tip in quality_report.suggestions %}
+            <li>{{ tip }}</li>
           {% endfor %}
         </ul>
       </div>
@@ -61,9 +80,11 @@
         </div>
       {% endif %}
 
-      <div class="d-flex justify-content-end gap-2">
-        <a href="{% if is_edit %}{% url 'post-detail' post.pk %}{% else %}{% url 'home' %}{% endif %}" class="btn btn-outline-dark">Cancel</a>
-        <button type="submit" class="btn btn-navy">{% if is_edit %}Save Changes{% else %}Publish Post{% endif %}</button>
+      <div class="d-flex flex-wrap justify-content-end gap-2">
+        <a href="{% if is_edit %}{% url 'post-detail' post.pk %}{% else %}{% url 'home' %}{% endif %}" class="btn btn-outline-dark me-auto">Cancel</a>
+        <button type="submit" name="action" value="analyze" class="btn btn-outline-dark">Check Quality</button>
+        <button type="submit" name="action" value="polish" class="btn btn-outline-dark">Polish Draft</button>
+        <button type="submit" name="action" value="publish" class="btn btn-navy">{% if is_edit %}Save Changes{% else %}Publish Post{% endif %}</button>
       </div>
     </form>
   </div>

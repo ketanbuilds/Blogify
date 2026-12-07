@@ -1,4 +1,4 @@
-"""Basic DRF serializers shared by both the REST API and HTML views."""
+"""DRF serializers shared by both the REST API and HTML views."""
 
 import re
 from django.contrib.auth import get_user_model
@@ -23,7 +23,7 @@ USERNAME_PATTERN = re.compile(r'^[A-Za-z0-9_]{3,30}$')
 
 
 class RegisterSerializer(serializers.Serializer):
-    """Validate registration input and create User + Profile atomically."""
+    """Validates signup fields and creates User + Profile together."""
 
     username = serializers.CharField(max_length=30)
     email = serializers.EmailField(required=False, allow_blank=True, default='')
@@ -34,6 +34,7 @@ class RegisterSerializer(serializers.Serializer):
     date_of_birth = serializers.DateField(required=False, allow_null=True, default=None)
 
     def to_internal_value(self, data):
+        # HTML date inputs submit "" when left empty; turn that into None.
         mutable = data.copy() if hasattr(data, 'copy') else dict(data)
         if mutable.get('date_of_birth') == '':
             mutable['date_of_birth'] = None
@@ -77,14 +78,14 @@ class RegisterSerializer(serializers.Serializer):
 
 
 class LoginSerializer(serializers.Serializer):
-    """Validate non-empty login credentials."""
+    """Validates non-empty login credentials."""
 
     username = serializers.CharField()
     password = serializers.CharField(write_only=True)
 
 
 class ProfileSerializer(serializers.ModelSerializer):
-    """View and update the authenticated user's own profile."""
+    """Reads and updates the logged-in user's own profile."""
 
     username = serializers.CharField(source='user.username', read_only=True)
     email = serializers.EmailField(source='user.email', required=False, allow_blank=True)
@@ -150,7 +151,7 @@ class ProfileSerializer(serializers.ModelSerializer):
 
 
 class CommentSerializer(serializers.ModelSerializer):
-    """Serialize and validate blog comments."""
+    """Validates and formats post comments."""
 
     author_username = serializers.CharField(source='author.username', read_only=True)
     is_author = serializers.SerializerMethodField()
@@ -175,11 +176,36 @@ class CommentSerializer(serializers.ModelSerializer):
         return cleaned
 
 
+class DraftTextSerializer(serializers.Serializer):
+    """Validates rough drafts before running polish or quality analysis."""
+
+    title = serializers.CharField(max_length=MAX_TITLE_LENGTH, allow_blank=True, default='')
+    content = serializers.CharField()
+    has_cover = serializers.BooleanField(required=False, default=False)
+
+    def validate_title(self, value):
+        return (value or '').strip()
+
+    def validate_content(self, value):
+        cleaned = (value or '').strip()
+        words = count_words(cleaned)
+        if words < 5:
+            raise serializers.ValidationError(
+                'Write at least 5 words before checking or polishing your draft.'
+            )
+        if words > MAX_POST_WORDS:
+            raise serializers.ValidationError(
+                f'Draft cannot exceed {MAX_POST_WORDS} words (currently {words}).'
+            )
+        return cleaned
+
+
 class PostSerializer(serializers.ModelSerializer):
-    """Basic serializer for creating, editing, and returning blog posts."""
+    """Validates and serializes blog posts."""
 
     author_username = serializers.CharField(source='author.username', read_only=True)
     word_count = serializers.IntegerField(read_only=True)
+    reading_minutes = serializers.IntegerField(read_only=True)
     likes_count = serializers.SerializerMethodField()
     comments_count = serializers.SerializerMethodField()
     is_liked = serializers.SerializerMethodField()
@@ -194,6 +220,7 @@ class PostSerializer(serializers.ModelSerializer):
             'title',
             'content',
             'word_count',
+            'reading_minutes',
             'cover_image',
             'remove_cover_image',
             'author_username',

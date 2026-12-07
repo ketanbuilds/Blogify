@@ -18,7 +18,7 @@
           {{ post.author.username }}
         </a>
       </div>
-      <span class="small text-muted">{{ post.created_at|date:"M d, Y · H:i" }} &middot; {{ post.word_count }} words</span>
+      <span class="small text-muted">{{ post.created_at|date:"M d, Y · H:i" }} &middot; {{ post.word_count }} words &middot; ~{{ post.reading_minutes }} min read</span>
     </div>
 
     <h1 class="h2 fw-bold mb-3">{{ post.title }}</h1>

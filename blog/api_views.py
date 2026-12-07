@@ -1,4 +1,4 @@
-"""Basic DRF REST API views under /api/."""
+"""REST API views under /api/."""
 
 from django.contrib.auth import authenticate, get_user_model, login, logout
 from django.db import IntegrityError, transaction
@@ -15,23 +15,25 @@ from rest_framework.response import Response
 from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
 
-from .constants import DAILY_COMMENT_LIMIT, DAILY_POST_LIMIT
-from .models import Comment, Post, PostLike, PostView, Profile
+from .constants import DAILY_COMMENT_LIMIT, DAILY_POLISH_LIMIT, DAILY_POST_LIMIT
+from .models import Comment, PolishUsage, Post, PostLike, PostView, Profile
 from .permissions import IsAuthorOrReadOnly
 from .serializers import (
     CommentSerializer,
+    DraftTextSerializer,
     LoginSerializer,
     PostSerializer,
     ProfileSerializer,
     RegisterSerializer,
 )
+from .services import PolishServiceError, analyze_blog_draft, polish_blog_draft
 from .validators import annotate_posts_queryset, get_user_daily_counts
 
 User = get_user_model()
 
 
 class RegisterAPIView(APIView):
-    """POST /api/auth/register/ - create a new account and start session."""
+    """Create a new account and log the user in."""
 
     permission_classes = [AllowAny]
     throttle_classes = [ScopedRateThrottle]
@@ -54,7 +56,7 @@ class RegisterAPIView(APIView):
 
 
 class LoginAPIView(APIView):
-    """POST /api/auth/login/ - authenticate via session cookies."""
+    """Log in using session cookies."""
 
     permission_classes = [AllowAny]
     throttle_classes = [ScopedRateThrottle]
@@ -90,7 +92,7 @@ class LoginAPIView(APIView):
 
 
 class LogoutAPIView(APIView):
-    """POST /api/auth/logout/ - clear current session."""
+    """Clear the current session."""
 
     permission_classes = [AllowAny]
 
@@ -100,7 +102,7 @@ class LogoutAPIView(APIView):
 
 
 class TokenAPIView(ObtainAuthToken):
-    """POST /api/auth/token/ - issue an API token for valid credentials."""
+    """Issue a DRF token for API clients."""
 
     throttle_classes = [ScopedRateThrottle]
     throttle_scope = 'auth'
@@ -108,7 +110,7 @@ class TokenAPIView(ObtainAuthToken):
 
 @method_decorator(ensure_csrf_cookie, name='dispatch')
 class MeAPIView(APIView):
-    """GET /api/auth/me/ - return current auth, birthday, and quota info."""
+    """Return current user info, birthday flag, and today's remaining limits."""
 
     permission_classes = [AllowAny]
 
@@ -127,7 +129,7 @@ class MeAPIView(APIView):
 
 
 class MyProfileAPIView(APIView):
-    """GET/PATCH /api/profile/ - read or edit only the logged-in user's profile."""
+    """View or update only the logged-in user's own profile."""
 
     permission_classes = [IsAuthenticated]
     parser_classes = [MultiPartParser, FormParser, JSONParser]
@@ -147,7 +149,7 @@ class MyProfileAPIView(APIView):
 
 
 class PostListCreateAPIView(APIView):
-    """GET /api/posts/ (unread first for logged-in users) and POST /api/posts/."""
+    """List posts (unread first when logged in) or create a new post."""
 
     permission_classes = [IsAuthenticatedOrReadOnly]
     parser_classes = [MultiPartParser, FormParser, JSONParser]
@@ -183,7 +185,7 @@ class PostListCreateAPIView(APIView):
         serializer.is_valid(raise_exception=True)
         with transaction.atomic():
             post = serializer.save(author=request.user)
-            # Mark own post viewed so it doesn't sit in the author's unread queue.
+            # Mark own post as viewed so it doesn't sit at the top as unread.
             PostView.objects.get_or_create(user=request.user, post=post)
 
         fresh = annotate_posts_queryset(Post.objects.filter(pk=post.pk), request.user).first()
@@ -194,7 +196,7 @@ class PostListCreateAPIView(APIView):
 
 
 class PostDetailAPIView(APIView):
-    """GET (marks viewed), PATCH, and DELETE a single post (author only)."""
+    """Read (marks viewed), edit, or delete one post (author only for writes)."""
 
     permission_classes = [IsAuthorOrReadOnly]
     parser_classes = [MultiPartParser, FormParser, JSONParser]
@@ -232,8 +234,58 @@ class PostDetailAPIView(APIView):
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
+class PostAnalyzeAPIView(APIView):
+    """Score a draft and return reading time + readability suggestions."""
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        serializer = DraftTextSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        report = analyze_blog_draft(
+            serializer.validated_data['title'],
+            serializer.validated_data['content'],
+            has_cover=serializer.validated_data['has_cover'],
+        )
+        return Response(report, status=status.HTTP_200_OK)
+
+
+class PostPolishAPIView(APIView):
+    """Polish a draft with the configured Chat Completion API (daily user limit)."""
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        quota = get_user_daily_counts(request.user)
+        if quota['polishes_today'] >= DAILY_POLISH_LIMIT:
+            return Response(
+                {'detail': f'Daily polish limit reached ({DAILY_POLISH_LIMIT} polishes/day).'},
+                status=status.HTTP_429_TOO_MANY_REQUESTS,
+            )
+
+        serializer = DraftTextSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        try:
+            polished = polish_blog_draft(
+                serializer.validated_data['title'],
+                serializer.validated_data['content'],
+            )
+        except PolishServiceError as exc:
+            return Response({'detail': str(exc)}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+
+        PolishUsage.objects.create(user=request.user)
+        return Response(
+            {
+                **polished,
+                'polishes_remaining': max(0, quota['polishes_remaining'] - 1),
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
 class PostLikeToggleAPIView(APIView):
-    """POST /api/posts/<id>/like/ - toggle a unique like for the logged-in user."""
+    """Toggle a like for the logged-in user on a post."""
 
     permission_classes = [IsAuthenticated]
 
@@ -255,7 +307,7 @@ class PostLikeToggleAPIView(APIView):
 
 
 class PostCommentListCreateAPIView(APIView):
-    """GET/POST /api/posts/<id>/comments/."""
+    """List or add comments on a post."""
 
     permission_classes = [IsAuthenticatedOrReadOnly]
 
@@ -285,7 +337,7 @@ class PostCommentListCreateAPIView(APIView):
 
 
 class CommentDeleteAPIView(APIView):
-    """DELETE /api/comments/<id>/ - author only."""
+    """Delete a comment (comment author only)."""
 
     permission_classes = [IsAuthorOrReadOnly]
 

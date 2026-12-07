@@ -1,4 +1,4 @@
-"""Shared helpers for validation, safe redirects, quotas, and feed queries."""
+"""Helper functions for input validation, safe redirects, daily quotas, and feed queries."""
 
 from pathlib import Path
 from PIL import Image, UnidentifiedImageError
@@ -12,38 +12,41 @@ from .constants import (
     ALLOWED_IMAGE_EXTENSIONS,
     ALLOWED_IMAGE_FORMATS,
     DAILY_COMMENT_LIMIT,
+    DAILY_POLISH_LIMIT,
     DAILY_POST_LIMIT,
     MAX_IMAGE_SIZE_BYTES,
     MAX_IMAGE_SIZE_MB,
 )
-from .models import Comment, Post, PostLike, PostView
+from .models import Comment, PolishUsage, Post, PostLike, PostView
 
 
 def count_words(text):
-    """Count words cleanly via whitespace splitting."""
     return len((text or '').split())
 
 
 def get_local_day_start():
-    """Return timezone-aware midnight for the current local day."""
+    """Return midnight today in the active local timezone."""
     return timezone.localtime().replace(hour=0, minute=0, second=0, microsecond=0)
 
 
 def get_user_daily_counts(user):
-    """Return today's post/comment usage and remaining quotas for a user."""
+    """Count how many posts, comments, and draft polishes a user has used today."""
     day_start = get_local_day_start()
     posts_today = Post.objects.filter(author=user, created_at__gte=day_start).count()
     comments_today = Comment.objects.filter(author=user, created_at__gte=day_start).count()
+    polishes_today = PolishUsage.objects.filter(user=user, created_at__gte=day_start).count()
     return {
         'posts_today': posts_today,
         'posts_remaining': max(0, DAILY_POST_LIMIT - posts_today),
         'comments_today': comments_today,
         'comments_remaining': max(0, DAILY_COMMENT_LIMIT - comments_today),
+        'polishes_today': polishes_today,
+        'polishes_remaining': max(0, DAILY_POLISH_LIMIT - polishes_today),
     }
 
 
 def annotate_posts_queryset(queryset, user):
-    """Annotate posts with counts, like status, and viewed status in one query."""
+    """Fetch post counts plus liked/viewed flags in one query to avoid extra DB hits."""
     qs = queryset.select_related('author', 'author__profile').annotate(
         likes_count=Count('likes', distinct=True),
         comments_count=Count('comments', distinct=True),
@@ -60,7 +63,7 @@ def annotate_posts_queryset(queryset, user):
 
 
 def get_safe_redirect_url(request, fallback='home'):
-    """Prevent open-redirect attacks by allowing only same-host ?next= URLs."""
+    """Only allow same-host redirects for ?next= to block open-redirect links."""
     next_url = (request.POST.get('next') or request.GET.get('next') or '').strip()
     if next_url and url_has_allowed_host_and_scheme(
         url=next_url,
@@ -72,7 +75,7 @@ def get_safe_redirect_url(request, fallback='home'):
 
 
 def validate_uploaded_image(image_file):
-    """Verify uploaded file is a genuine JPG/PNG/WEBP image under the size cap."""
+    """Check file size, extension, and open with Pillow to reject fake images."""
     if not image_file:
         return image_file
 
@@ -106,7 +109,7 @@ def validate_uploaded_image(image_file):
 
 
 def validate_birth_date(value):
-    """Reject future or unrealistic birth dates."""
+    """Reject future dates or dates over 120 years ago."""
     if value is None:
         return None
     today = timezone.localdate()
@@ -118,11 +121,11 @@ def validate_birth_date(value):
 
 
 def flatten_serializer_errors(errors):
-    """Convert DRF serializer errors dict into simple user-friendly strings."""
+    """Turn DRF serializer errors into plain text lines for HTML alerts."""
     messages = []
     for field, errs in errors.items():
         text = ' '.join(str(e) for e in (errs if isinstance(errs, list) else [errs]))
-        if field == 'non_field_errors' or field == 'detail':
+        if field in ('non_field_errors', 'detail'):
             messages.append(text)
         else:
             label = field.replace('_', ' ').capitalize()

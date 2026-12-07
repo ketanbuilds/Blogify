@@ -1,4 +1,4 @@
-"""HTML views for Blogify, reusing the same DRF serializers and rules."""
+"""HTML views for Blogify, reusing the same DRF serializers and validation rules."""
 
 from django.contrib import messages
 from django.contrib.auth import authenticate, get_user_model, login, logout
@@ -16,6 +16,7 @@ from django.views.decorators.http import require_POST
 
 from .constants import (
     DAILY_COMMENT_LIMIT,
+    DAILY_POLISH_LIMIT,
     DAILY_POST_LIMIT,
     MAX_BIO_LENGTH,
     MAX_COMMENT_LENGTH,
@@ -26,13 +27,15 @@ from .constants import (
     MIN_TITLE_LENGTH,
     POSTS_PER_PAGE,
 )
-from .models import Comment, Post, PostLike, PostView, Profile
+from .models import Comment, PolishUsage, Post, PostLike, PostView, Profile
 from .serializers import (
     CommentSerializer,
+    DraftTextSerializer,
     PostSerializer,
     ProfileSerializer,
     RegisterSerializer,
 )
+from .services import PolishServiceError, analyze_blog_draft, polish_blog_draft
 from .validators import (
     annotate_posts_queryset,
     flatten_serializer_errors,
@@ -44,15 +47,62 @@ User = get_user_model()
 
 
 def _build_form_payload(request, file_field):
-    """Build serializer input from POST data, dropping empty browser file strings."""
+    """Drop empty browser file strings from POST before merging uploaded files."""
     payload = request.POST.dict()
     payload.pop(file_field, None)
     payload.update(request.FILES.dict())
     return payload
 
 
+def _handle_draft_action(request, action, title, content, has_cover):
+    """Run quality check or LLM polish on a draft without saving to the database."""
+    if action == 'analyze':
+        if not (content or '').strip():
+            return None, title, content, ['Content: Write some text before checking quality.']
+        return analyze_blog_draft(title, content, has_cover=has_cover), title, content, []
+
+    if action == 'polish':
+        quota = get_user_daily_counts(request.user)
+        if quota['polishes_today'] >= DAILY_POLISH_LIMIT:
+            return (
+                None,
+                title,
+                content,
+                [f'Daily polish limit reached ({DAILY_POLISH_LIMIT} polishes/day).'],
+            )
+        serializer = DraftTextSerializer(data={'title': title, 'content': content})
+        if not serializer.is_valid():
+            return None, title, content, flatten_serializer_errors(serializer.errors)
+        try:
+            polished = polish_blog_draft(
+                serializer.validated_data['title'],
+                serializer.validated_data['content'],
+            )
+            PolishUsage.objects.create(user=request.user)
+            new_title = polished['title']
+            new_content = polished['content']
+            report = analyze_blog_draft(new_title, new_content, has_cover=has_cover)
+            messages.success(request, 'Draft polished. Review the text and publish when ready.')
+            return report, new_title, new_content, []
+        except PolishServiceError as exc:
+            return None, title, content, [str(exc)]
+
+    return None, title, content, []
+
+
+def _post_form_limits():
+    return {
+        'min_title': MIN_TITLE_LENGTH,
+        'max_title': MAX_TITLE_LENGTH,
+        'min_words': MIN_POST_WORDS,
+        'max_words': MAX_POST_WORDS,
+        'max_image_mb': MAX_IMAGE_SIZE_MB,
+        'daily_polish_limit': DAILY_POLISH_LIMIT,
+    }
+
+
 def _base_context(request):
-    """Provide navbar quota and birthday banner state to templates."""
+    """Share navbar quota and birthday banner state across templates."""
     if not request.user.is_authenticated:
         return {'quota': None, 'show_birthday': False}
 
@@ -71,7 +121,7 @@ def _base_context(request):
 
 
 def home_view(request):
-    """Public feed: newest first for guests, unread-first for logged-in users."""
+    """Show newest posts to guests, and unread posts first to logged-in users."""
     qs = annotate_posts_queryset(Post.objects.all(), request.user)
     query = (request.GET.get('q') or '').strip()
     if query:
@@ -87,16 +137,15 @@ def home_view(request):
         qs = qs.order_by('-created_at')
 
     page_obj = Paginator(qs, POSTS_PER_PAGE).get_page(request.GET.get('page'))
-    context = {
-        **_base_context(request),
-        'page_obj': page_obj,
-        'query': query,
-    }
-    return render(request, 'home.html', context)
+    return render(
+        request,
+        'home.html',
+        {**_base_context(request), 'page_obj': page_obj, 'query': query},
+    )
 
 
 def post_detail_view(request, pk):
-    """Read a full post; mark it viewed if the user is authenticated."""
+    """Show one post and mark it viewed for the logged-in reader."""
     post = get_object_or_404(
         annotate_posts_queryset(Post.objects.all(), request.user), pk=pk
     )
@@ -117,7 +166,7 @@ def post_detail_view(request, pk):
 
 @login_required
 def create_post_view(request):
-    """Publish a new post after checking daily quota and serializer validation."""
+    """Create a post, or run quality check / polish on the draft first."""
     quota = get_user_daily_counts(request.user)
     if quota['posts_today'] >= DAILY_POST_LIMIT:
         messages.error(
@@ -127,62 +176,79 @@ def create_post_view(request):
         return redirect('home')
 
     errors = []
+    quality_report = None
     form_data = {'title': '', 'content': ''}
+
     if request.method == 'POST':
-        form_data = {
-            'title': request.POST.get('title', ''),
-            'content': request.POST.get('content', ''),
-        }
-        payload = _build_form_payload(request, 'cover_image')
-        serializer = PostSerializer(data=payload, context={'request': request})
-        if serializer.is_valid():
-            with transaction.atomic():
-                post = serializer.save(author=request.user)
-                PostView.objects.get_or_create(user=request.user, post=post)
-            messages.success(request, 'Post published.')
-            return redirect('post-detail', pk=post.pk)
-        errors = flatten_serializer_errors(serializer.errors)
+        title = request.POST.get('title', '')
+        content = request.POST.get('content', '')
+        action = request.POST.get('action', 'publish')
+
+        if action in ('analyze', 'polish'):
+            has_cover = bool(request.FILES.get('cover_image'))
+            quality_report, new_title, new_content, errors = _handle_draft_action(
+                request, action, title, content, has_cover
+            )
+            form_data = {'title': new_title, 'content': new_content}
+        else:
+            form_data = {'title': title, 'content': content}
+            payload = _build_form_payload(request, 'cover_image')
+            serializer = PostSerializer(data=payload, context={'request': request})
+            if serializer.is_valid():
+                with transaction.atomic():
+                    post = serializer.save(author=request.user)
+                    PostView.objects.get_or_create(user=request.user, post=post)
+                messages.success(request, 'Post published.')
+                return redirect('post-detail', pk=post.pk)
+            errors = flatten_serializer_errors(serializer.errors)
 
     context = {
         **_base_context(request),
         'is_edit': False,
         'form_data': form_data,
         'errors': errors,
-        'limits': {
-            'min_title': MIN_TITLE_LENGTH,
-            'max_title': MAX_TITLE_LENGTH,
-            'min_words': MIN_POST_WORDS,
-            'max_words': MAX_POST_WORDS,
-            'max_image_mb': MAX_IMAGE_SIZE_MB,
-        },
+        'quality_report': quality_report,
+        'limits': _post_form_limits(),
     }
     return render(request, 'post_form.html', context)
 
 
 @login_required
 def edit_post_view(request, pk):
-    """Edit an existing post (strictly author only; returns 403 otherwise)."""
+    """Edit your own post, or check/polish its draft (403 for anyone else)."""
     post = get_object_or_404(Post, pk=pk)
     if post.author_id != request.user.id:
         raise PermissionDenied('You can only edit your own posts.')
 
     errors = []
+    quality_report = None
     form_data = {'title': post.title, 'content': post.content}
+
     if request.method == 'POST':
-        form_data = {
-            'title': request.POST.get('title', ''),
-            'content': request.POST.get('content', ''),
-        }
-        payload = _build_form_payload(request, 'cover_image')
-        payload['remove_cover_image'] = 'remove_cover_image' in request.POST
-        serializer = PostSerializer(
-            post, data=payload, partial=True, context={'request': request}
-        )
-        if serializer.is_valid():
-            serializer.save()
-            messages.success(request, 'Post updated successfully.')
-            return redirect('post-detail', pk=post.pk)
-        errors = flatten_serializer_errors(serializer.errors)
+        title = request.POST.get('title', '')
+        content = request.POST.get('content', '')
+        action = request.POST.get('action', 'publish')
+
+        if action in ('analyze', 'polish'):
+            has_cover = bool(request.FILES.get('cover_image')) or (
+                bool(post.cover_image) and 'remove_cover_image' not in request.POST
+            )
+            quality_report, new_title, new_content, errors = _handle_draft_action(
+                request, action, title, content, has_cover
+            )
+            form_data = {'title': new_title, 'content': new_content}
+        else:
+            form_data = {'title': title, 'content': content}
+            payload = _build_form_payload(request, 'cover_image')
+            payload['remove_cover_image'] = 'remove_cover_image' in request.POST
+            serializer = PostSerializer(
+                post, data=payload, partial=True, context={'request': request}
+            )
+            if serializer.is_valid():
+                serializer.save()
+                messages.success(request, 'Post updated successfully.')
+                return redirect('post-detail', pk=post.pk)
+            errors = flatten_serializer_errors(serializer.errors)
 
     context = {
         **_base_context(request),
@@ -190,20 +256,15 @@ def edit_post_view(request, pk):
         'post': post,
         'form_data': form_data,
         'errors': errors,
-        'limits': {
-            'min_title': MIN_TITLE_LENGTH,
-            'max_title': MAX_TITLE_LENGTH,
-            'min_words': MIN_POST_WORDS,
-            'max_words': MAX_POST_WORDS,
-            'max_image_mb': MAX_IMAGE_SIZE_MB,
-        },
+        'quality_report': quality_report,
+        'limits': _post_form_limits(),
     }
     return render(request, 'post_form.html', context)
 
 
 @login_required
 def delete_post_view(request, pk):
-    """Confirm (GET) and delete (POST) a post (strictly author only)."""
+    """Show delete confirmation on GET and delete on POST (author only)."""
     post = get_object_or_404(Post, pk=pk)
     if post.author_id != request.user.id:
         raise PermissionDenied('You can only delete your own posts.')
@@ -219,7 +280,7 @@ def delete_post_view(request, pk):
 @login_required
 @require_POST
 def like_post_view(request, pk):
-    """Toggle a unique like via POST and safely redirect back."""
+    """Toggle like via POST and redirect safely back."""
     post = get_object_or_404(Post, pk=pk)
     with transaction.atomic():
         existing = PostLike.objects.filter(user=request.user, post=post)
@@ -236,7 +297,7 @@ def like_post_view(request, pk):
 @login_required
 @require_POST
 def add_comment_view(request, pk):
-    """Create a comment via POST with daily quota & length validation."""
+    """Add a comment via POST with daily limit check."""
     post = get_object_or_404(Post, pk=pk)
     quota = get_user_daily_counts(request.user)
     if quota['comments_today'] >= DAILY_COMMENT_LIMIT:
@@ -261,7 +322,7 @@ def add_comment_view(request, pk):
 @login_required
 @require_POST
 def delete_comment_view(request, pk):
-    """Delete a comment via POST (strictly author only)."""
+    """Delete your own comment via POST (403 for anyone else)."""
     comment = get_object_or_404(Comment, pk=pk)
     if comment.author_id != request.user.id:
         raise PermissionDenied('You can only delete your own comments.')
@@ -272,7 +333,7 @@ def delete_comment_view(request, pk):
 
 
 def login_view(request):
-    """Authenticate user and validate ?next= against open redirects."""
+    """Log in and validate ?next= so external URLs cannot hijack the redirect."""
     if request.user.is_authenticated:
         return redirect('home')
 
@@ -298,7 +359,7 @@ def login_view(request):
 
 
 def register_view(request):
-    """Register a new user account + profile with full validation."""
+    """Create a new account and log the user in."""
     if request.user.is_authenticated:
         return redirect('home')
 
@@ -330,7 +391,7 @@ def register_view(request):
 
 @require_POST
 def logout_view(request):
-    """Log out only via POST to prevent CSRF logout links."""
+    """Log out via POST only."""
     logout(request)
     messages.info(request, 'You have been logged out.')
     return redirect('home')
@@ -338,7 +399,7 @@ def logout_view(request):
 
 @login_required
 def my_profile_view(request):
-    """View and update only the authenticated user's own profile."""
+    """View and update only the logged-in user's own profile."""
     profile, _ = Profile.objects.get_or_create(user=request.user)
     errors = []
 
@@ -365,7 +426,7 @@ def my_profile_view(request):
 
 
 def author_profile_view(request, username):
-    """Public profile showing an author's bio, avatar, and posts (no private DOB)."""
+    """Public author page showing bio, avatar, and posts (birthday stays private)."""
     author = get_object_or_404(User, username=username)
     profile, _ = Profile.objects.get_or_create(user=author)
     posts = annotate_posts_queryset(Post.objects.filter(author=author), request.user).order_by(
@@ -383,13 +444,13 @@ def author_profile_view(request, username):
 @login_required
 @require_POST
 def dismiss_birthday_view(request):
-    """Dismiss the birthday banner for today in session without extra DB tables."""
+    """Hide today's birthday banner in session without needing an extra DB table."""
     request.session['bday_dismissed_date'] = timezone.localdate().isoformat()
     return redirect(get_safe_redirect_url(request, fallback='home'))
 
 
 class BlogifyPasswordChangeView(SuccessMessageMixin, PasswordChangeView):
-    """Allow authenticated users to change their password."""
+    """Let logged-in users change their password and keep them signed in."""
 
     template_name = 'password_change.html'
     success_url = reverse_lazy('my-profile')

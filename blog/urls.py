@@ -1,4 +1,4 @@
-"""URL patterns for both HTML web pages and DRF /api/ endpoints."""
+"""URL routes for web pages and REST API endpoints."""
 
 from django.contrib.auth.decorators import login_required
 from django.urls import path
@@ -26,7 +26,7 @@ urlpatterns = [
     ),
     path('users/<str:username>/', views.author_profile_view, name='author-profile'),
     path('birthday/dismiss/', views.dismiss_birthday_view, name='dismiss-birthday'),
-    # DRF REST API Endpoints
+    # REST API endpoints
     path('api/auth/register/', api_views.RegisterAPIView.as_view(), name='api-register'),
     path('api/auth/login/', api_views.LoginAPIView.as_view(), name='api-login'),
     path('api/auth/logout/', api_views.LogoutAPIView.as_view(), name='api-logout'),
@@ -34,6 +34,8 @@ urlpatterns = [
     path('api/auth/me/', api_views.MeAPIView.as_view(), name='api-me'),
     path('api/profile/', api_views.MyProfileAPIView.as_view(), name='api-profile'),
     path('api/posts/', api_views.PostListCreateAPIView.as_view(), name='api-post-list'),
+    path('api/posts/analyze/', api_views.PostAnalyzeAPIView.as_view(), name='api-post-analyze'),
+    path('api/posts/polish/', api_views.PostPolishAPIView.as_view(), name='api-post-polish'),
     path('api/posts/<int:pk>/', api_views.PostDetailAPIView.as_view(), name='api-post-detail'),
     path('api/posts/<int:pk>/like/', api_views.PostLikeToggleAPIView.as_view(), name='api-post-like'),
     path(

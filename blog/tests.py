@@ -2,18 +2,22 @@
 
 import datetime
 import io
+import json
 import shutil
 import tempfile
+import urllib.error
+from unittest.mock import patch
 from PIL import Image
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.core.management import call_command
 from django.test import override_settings
 from django.utils import timezone
 from rest_framework import status
 from rest_framework.test import APIClient, APITestCase
 
-from .models import Post, PostView
+from .models import PolishUsage, Post, PostView
 
 User = get_user_model()
 TEMP_MEDIA = tempfile.mkdtemp(prefix='blogify_test_media_')
@@ -418,3 +422,143 @@ class BlogifyTests(APITestCase):
         post_with_cover.refresh_from_db()
         self.assertEqual(post_with_cover.title, 'Post With Cover Edited')
         self.assertEqual(post_with_cover.cover_image.name, original_cover_name)
+
+    def test_seed_blog_command_is_idempotent(self):
+        out = io.StringIO()
+        call_command('seed_blog', stdout=out)
+        first_count = Post.objects.count()
+        self.assertEqual(first_count, 12)
+
+        call_command('seed_blog', stdout=out)
+        self.assertEqual(Post.objects.count(), 12)
+
+        home_res = self.client.get('/')
+        self.assertEqual(home_res.status_code, 200)
+        self.assertContains(home_res, 'min read')
+
+    def test_quality_analyzer_and_web_draft_check(self):
+        self.client.force_authenticate(user=self.alice)
+
+        short_res = self.client.post(
+            '/api/posts/analyze/',
+            {'title': 'Hi', 'content': make_words(25, 'alpha')},
+            format='json',
+        )
+        self.assertEqual(short_res.status_code, status.HTTP_200_OK)
+        self.assertEqual(short_res.data['word_count'], 25)
+        self.assertEqual(short_res.data['reading_minutes'], 1)
+        self.assertLess(short_res.data['score'], 80)
+
+        good_text = (make_words(60, 'sentence') + '. ') + '\n\n' + (make_words(60, 'detail') + '.')
+        good_res = self.client.post(
+            '/api/posts/analyze/',
+            {'title': 'How Clean Queries Speed Up Django', 'content': good_text, 'has_cover': True},
+            format='json',
+        )
+        self.assertEqual(good_res.status_code, status.HTTP_200_OK)
+        self.assertGreaterEqual(good_res.data['score'], 80)
+
+        # Web Check Quality button should not save a post to DB
+        self.client.force_login(self.alice)
+        before_posts = Post.objects.count()
+        web_res = self.client.post(
+            '/posts/new/',
+            {
+                'title': 'Short Draft Title',
+                'content': make_words(30, 'draft'),
+                'action': 'analyze',
+            },
+        )
+        self.assertEqual(web_res.status_code, 200)
+        self.assertContains(web_res, 'Quality Score:')
+        self.assertEqual(Post.objects.count(), before_posts)
+
+    def test_polish_draft_api_web_quota_and_fallback(self):
+        self.client.force_authenticate(user=self.alice)
+
+        # Missing API key returns 503 and does not count against quota
+        with override_settings(LLM_API_KEY=''):
+            unconfigured = self.client.post(
+                '/api/posts/polish/',
+                {'title': 'rough title', 'content': make_words(25, 'rough')},
+                format='json',
+            )
+            self.assertEqual(unconfigured.status_code, status.HTTP_503_SERVICE_UNAVAILABLE)
+            self.assertEqual(PolishUsage.objects.count(), 0)
+
+        class FakeHTTPResponse:
+            def __init__(self, body_dict):
+                self._raw = json.dumps(body_dict).encode('utf-8')
+
+            def read(self):
+                return self._raw
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, exc_type, exc, tb):
+                return False
+
+        polished_payload = {
+            'choices': [
+                {
+                    'message': {
+                        'content': json.dumps(
+                            {
+                                'title': 'Polished Blog Title',
+                                'content': make_words(28, 'clean'),
+                            }
+                        )
+                    }
+                }
+            ]
+        }
+
+        with override_settings(LLM_API_KEY='test-key', LLM_API_URL='https://example.test/chat'):
+            with patch(
+                'blog.services.urllib.request.urlopen',
+                side_effect=urllib.error.URLError('network down'),
+            ):
+                err_res = self.client.post(
+                    '/api/posts/polish/',
+                    {'title': 'rough title', 'content': make_words(25, 'rough')},
+                    format='json',
+                )
+                self.assertEqual(err_res.status_code, status.HTTP_503_SERVICE_UNAVAILABLE)
+                self.assertEqual(PolishUsage.objects.count(), 0)
+
+            with patch(
+                'blog.services.urllib.request.urlopen',
+                return_value=FakeHTTPResponse(polished_payload),
+            ):
+                # Web Polish Draft updates the form without publishing
+                self.client.force_login(self.alice)
+                before_posts = Post.objects.count()
+                web_polish = self.client.post(
+                    '/posts/new/',
+                    {
+                        'title': 'rough title',
+                        'content': make_words(25, 'rough'),
+                        'action': 'polish',
+                    },
+                )
+                self.assertEqual(web_polish.status_code, 200)
+                self.assertContains(web_polish, 'Polished Blog Title')
+                self.assertEqual(Post.objects.count(), before_posts)
+                self.assertEqual(PolishUsage.objects.filter(user=self.alice).count(), 1)
+
+                # Remaining 4 polishes succeed via API, 6th hits 429
+                for _ in range(4):
+                    ok_res = self.client.post(
+                        '/api/posts/polish/',
+                        {'title': 'rough title', 'content': make_words(25, 'rough')},
+                        format='json',
+                    )
+                    self.assertEqual(ok_res.status_code, status.HTTP_200_OK)
+
+                limit_res = self.client.post(
+                    '/api/posts/polish/',
+                    {'title': 'rough title', 'content': make_words(25, 'rough')},
+                    format='json',
+                )
+                self.assertEqual(limit_res.status_code, status.HTTP_429_TOO_MANY_REQUESTS)

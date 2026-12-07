@@ -5,11 +5,11 @@ from django.conf import settings
 from django.db import models
 from django.utils import timezone
 
-from .constants import MAX_BIO_LENGTH, MAX_COMMENT_LENGTH, MAX_TITLE_LENGTH
+from .constants import MAX_BIO_LENGTH, MAX_COMMENT_LENGTH, MAX_TITLE_LENGTH, READING_SPEED_WPM
 
 
 class Profile(models.Model):
-    """Extended user profile storing avatar, bio, and birthday."""
+    """Stores extra user info: photo, short bio, and birthday."""
 
     user = models.OneToOneField(
         settings.AUTH_USER_MODEL,
@@ -22,7 +22,7 @@ class Profile(models.Model):
     updated_at = models.DateTimeField(auto_now=True)
 
     def is_birthday_today(self, today=None):
-        """Return True when today matches the user's birthday (Feb 29 -> Feb 28 in non-leap years)."""
+        """Return True if today matches the user's birthday (Feb 29 counts on Feb 28 in non-leap years)."""
         if not self.date_of_birth:
             return False
         current = today or timezone.localdate()
@@ -36,7 +36,7 @@ class Profile(models.Model):
 
 
 class Post(models.Model):
-    """Blog post published by an authenticated user."""
+    """A blog post written by a logged-in user."""
 
     author = models.ForeignKey(
         settings.AUTH_USER_MODEL,
@@ -57,6 +57,10 @@ class Post(models.Model):
         return len((self.content or '').split())
 
     @property
+    def reading_minutes(self):
+        return max(1, round(self.word_count / READING_SPEED_WPM))
+
+    @property
     def excerpt(self):
         words = (self.content or '').split()
         if len(words) <= 28:
@@ -68,7 +72,7 @@ class Post(models.Model):
 
 
 class Comment(models.Model):
-    """Comment on a blog post."""
+    """A comment left on a post."""
 
     post = models.ForeignKey(Post, on_delete=models.CASCADE, related_name='comments')
     author = models.ForeignKey(
@@ -87,7 +91,7 @@ class Comment(models.Model):
 
 
 class PostLike(models.Model):
-    """Unique like per user per post."""
+    """One like per user per post (enforced by UniqueConstraint)."""
 
     user = models.ForeignKey(
         settings.AUTH_USER_MODEL,
@@ -110,7 +114,7 @@ class PostLike(models.Model):
 
 
 class PostView(models.Model):
-    """Tracks whether a logged-in user has opened/read a post."""
+    """Records when a logged-in user opens a post so unread posts show first."""
 
     user = models.ForeignKey(
         settings.AUTH_USER_MODEL,
@@ -130,3 +134,17 @@ class PostView(models.Model):
 
     def __str__(self):
         return f'View({self.user.username} -> Post {self.post_id})'
+
+
+class PolishUsage(models.Model):
+    """Logs each successful draft polish so we can enforce the daily user limit."""
+
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name='polish_usages',
+    )
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+
+    def __str__(self):
+        return f'PolishUsage({self.user.username} at {self.created_at:%Y-%m-%d})'

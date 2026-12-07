@@ -1,6 +1,6 @@
 from django.contrib import admin
 
-from .models import Comment, Post, PostLike, PostView, Profile
+from .models import Comment, PolishUsage, Post, PostLike, PostView, Profile
 
 
 @admin.register(Profile)
@@ -22,3 +22,4 @@ class CommentAdmin(admin.ModelAdmin):
 
 admin.site.register(PostLike)
 admin.site.register(PostView)
+admin.site.register(PolishUsage)

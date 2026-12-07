@@ -181,3 +181,11 @@ SECURE_CONTENT_TYPE_NOSNIFF = True
 if not DEBUG:
     CSRF_COOKIE_SECURE = True
     SESSION_COOKIE_SECURE = True
+
+# Optional free LLM Chat Completion API settings (for draft grammar polish)
+LLM_API_KEY = os.getenv('LLM_API_KEY', '').strip()
+LLM_API_URL = os.getenv(
+    'LLM_API_URL',
+    'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions',
+).strip()
+LLM_MODEL = os.getenv('LLM_MODEL', 'gemini-3.5-flash-lite').strip()
